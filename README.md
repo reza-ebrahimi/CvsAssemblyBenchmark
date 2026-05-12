@@ -256,5 +256,3 @@ Several bugs were identified and fixed in the Assembly implementation:
 | Iterations | 1,000 |
 
 ---
-
-*Generated: 2026-05-12*
