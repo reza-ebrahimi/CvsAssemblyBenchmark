@@ -72,26 +72,28 @@ make clean      # Remove all generated files
 
 #### Step 1: Generate Test Matrices
 ```bash
-gcc -O3 -Wall -Wextra -o gen_matrix gen_matrix.c
+gcc -O3 -Wall -Wextra -fPIE -o gen_matrix gen_matrix.c
 ./gen_matrix 200 200 200
 ```
 
 #### Step 2: Compile C Benchmark
 ```bash
-gcc -O3 -Wall -Wextra -o matrix_benchmark_c matrix_benchmark.c
+gcc -O3 -Wall -Wextra -fPIE -pie -o matrix_benchmark_c matrix_benchmark.c
 ```
 
 #### Step 3: Compile Assembly Benchmark
 ```bash
 as matrix_benchmark_gas.s -o matrix_benchmark_gas.o
-gcc -no-pie matrix_benchmark_gas.o -o matrix_benchmark_asm
+gcc -pie matrix_benchmark_gas.o -o matrix_benchmark_asm
 ```
 
 #### Step 4: Run Benchmarks
 ```bash
-./matrix_benchmark_c matrix_a.bin matrix_b.bin output_c.bin
-./matrix_benchmark_asm matrix_a.bin matrix_b.bin output_asm.bin
+/lib64/ld-linux-x86-64.so.2 ./matrix_benchmark_c matrix_a.bin matrix_b.bin output_c.bin
+/lib64/ld-linux-x86-64.so.2 ./matrix_benchmark_asm matrix_a.bin matrix_b.bin output_asm.bin
 ```
+
+> **Note:** Binaries are compiled as PIE (Position Independent Executable) and run via the dynamic linker (`ld-linux`) for compatibility with `noexec` filesystems.
 
 ---
 
@@ -156,35 +158,35 @@ This maximizes cache locality by streaming through `B` and `C` row-wise.
 
 ### Raw Data (5 Iterations Each)
 
-| Run | C Wall Clock | ASM Wall Clock |
-|-----|-------------|---------------|
-| 1 | 3.147582 s | 1.890771 s |
-| 2 | 3.150448 s | 1.880242 s |
-| 3 | 3.356021 s | 1.861047 s |
-| 4 | 3.102869 s | 1.878640 s |
-| 5 | 3.144012 s | 1.888134 s |
+| Run | C Internal Timer | C Wall Clock | ASM Internal Timer | ASM Wall Clock |
+|-----|-----------------|--------------|-------------------|----------------|
+| 1 | 3.046976 s | 3.085421 s | 1.831544 s | 1.859780 s |
+| 2 | 3.037991 s | 3.041293 s | 1.817835 s | 1.831768 s |
+| 3 | 3.037304 s | 3.075966 s | 1.818091 s | 1.854509 s |
+| 4 | 3.043973 s | 3.047618 s | 1.825552 s | 1.852536 s |
+| 5 | 3.049383 s | 3.086498 s | 1.822850 s | 1.837559 s |
 
 ### Statistical Summary
 
 | Metric | C Benchmark | Assembly Benchmark |
 |--------|------------|-------------------|
-| **Mean Wall Clock** | **3.180 s** | **1.880 s** |
-| Std Dev | 0.100 s | 0.012 s |
-| Min | 3.103 s | 1.861 s |
-| Max | 3.356 s | 1.891 s |
+| **Mean Internal Timer** | **3.043 s** | **1.823 s** |
+| Mean Wall Clock | 3.067 s | 1.847 s |
+| Std Dev (internal) | 0.005 s | 0.005 s |
+| Std Dev (wall) | 0.021 s | 0.012 s |
 
 ### Performance Comparison
 
 ```
-Assembly (AVX2/FMA) is 1.69x faster than C (-O3)
-C is 1.69x slower than Assembly (AVX2/FMA)
+Assembly (AVX2/FMA) is 1.66x faster than C (-O3)
+C is 1.66x slower than Assembly (AVX2/FMA)
 ```
 
 | Metric | C | Assembly | Ratio |
 |--------|---|----------|-------|
-| Time per 1,000 multiplications | 3.180 s | 1.880 s | 1.69× |
-| Time per single multiplication | 3.180 ms | 1.880 ms | 1.69× |
-| Throughput (GFLOP/s) | ~2.52 | ~4.26 | 1.69× |
+| Time per 1,000 multiplications | 3.043 s | 1.823 s | 1.66× |
+| Time per single multiplication | 3.043 ms | 1.823 ms | 1.66× |
+| Throughput (GFLOP/s) | ~2.63 | ~4.39 | 1.66× |
 
 ---
 
@@ -209,26 +211,27 @@ The C and Assembly outputs are **not bit-identical** — this is expected and ma
 
 | Metric | Value |
 |--------|-------|
-| Max absolute difference | 2.84×10⁻¹⁴ |
-| Mean absolute difference | 2.71×10⁻¹⁵ |
-| Max relative difference | 5.96×10⁻¹⁶ |
-| Elements with non-zero diff | 13,999 / 40,000 |
+| Max absolute difference | 1.42×10⁻¹⁴ |
+| Mean absolute difference | ~2.7×10⁻¹⁵ |
+| Max relative difference | 2.89×10⁻¹⁶ |
 
 **Why?** FMA (`vfmadd231pd`) computes `a×b+c` with a **single rounding**, while separate `mul` + `add` rounds twice. The difference is ~1–3 ULPs (units in last place), well within acceptable floating-point tolerance. Both results are equally valid.
 
-### What the Scalar Assembly Was Missing
+### Bugs Fixed During Development
 
-The original scalar SSE2 version (`movsd`/`mulsd`/`addsd`) was **1.81× slower** than C because:
-1. **No SIMD**: processed 1 double per instruction vs. 4
-2. **No FMA**: separate multiply and add vs. fused operation
-3. **No loop unrolling**: higher loop overhead
-4. **No instruction scheduling**: compiler reorders better
+Several bugs were identified and fixed in the Assembly implementation:
+
+1. **clock_gettime argument swap**: Arguments were passed as `RDI=pointer, RSI=0` instead of `RDI=0, RSI=pointer`, causing the syscall to fail.
+2. **Stack variable overlap**: The loop counter at `[rbp-72]` overlapped with the end `timespec` at `[rbp-32]`, corrupting the timer read.
+3. **printf varargs stack order**: Stack arguments were pushed in reverse order. x86-64 varargs read from low to high address, so `nsec` must be pushed first, then `sec`.
+4. **Missing `vzeroupper`**: AVX code must call `vzeroupper` before calling SSE-based C library functions like `printf`.
+5. **Stack alignment**: `sub rsp, 80` produced 8-byte alignment; changed to `sub rsp, 88` for 16-byte alignment required by the ABI.
 
 ---
 
 ## Key Takeaways
 
-1. **Hand-written SIMD can beat the compiler.** With careful AVX2/FMA vectorization and loop unrolling, Assembly achieves **1.69× speedup** over `gcc -O3`.
+1. **Hand-written SIMD can beat the compiler.** With careful AVX2/FMA vectorization and loop unrolling, Assembly achieves **1.66× speedup** over `gcc -O3`.
 
 2. **FMA is a game-changer.** The fused multiply-add instruction provides both performance (fewer uops) and precision (single rounding) advantages.
 
@@ -236,7 +239,7 @@ The original scalar SSE2 version (`movsd`/`mulsd`/`addsd`) was **1.81× slower**
 
 4. **Floating-point non-determinism is real.** FMA vs. separate mul+add produces slightly different but equally correct results. Always compare with tolerance, not bit-equality.
 
-5. **Scalar Assembly cannot compete.** Naive scalar hand-written code loses to a vectorizing compiler. To win, you must use SIMD.
+5. **Assembly debugging is hard.** Stack layout, ABI compliance, and varargs conventions are easy to get wrong. Systematic debugging with minimal test cases is essential.
 
 ---
 

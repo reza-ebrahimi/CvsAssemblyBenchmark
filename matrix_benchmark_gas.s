@@ -285,7 +285,7 @@ matrix_mul:
 main:
     push    rbp
     mov     rbp, rsp
-    sub     rsp, 80
+    sub     rsp, 96
 
     cmp     edi, 4
     jne     .usage
@@ -308,44 +308,57 @@ main:
     call    matrix_create
     mov     r15, rax
 
-    lea     rdi, [rbp - 16]
-    xor     esi, esi
+    # clock_gettime(CLOCK_MONOTONIC, &start)
+    xor     edi, edi
+    lea     rsi, [rbp - 16]
     call    clock_gettime
 
-    mov     dword ptr [rbp - 72], 1000
+    # loop counter at [rbp-80]
+    mov     dword ptr [rbp - 80], 1000
 .bench_loop:
     mov     rdi, r13
     mov     rsi, r14
     mov     rdx, r15
     call    matrix_mul
-    dec     dword ptr [rbp - 72]
+    dec     dword ptr [rbp - 80]
     jnz     .bench_loop
 
-    lea     rdi, [rbp - 32]
-    xor     esi, esi
+    # vzeroupper before C library calls
+    vzeroupper
+
+    # clock_gettime(CLOCK_MONOTONIC, &end)
+    xor     edi, edi
+    lea     rsi, [rbp - 32]
     call    clock_gettime
 
+    # elapsed_sec = end_sec - start_sec  -> [rbp-48]
     mov     rax, [rbp - 32]
     sub     rax, [rbp - 16]
+    mov     [rbp - 48], rax
+
+    # elapsed_nsec = end_nsec - start_nsec -> [rbp-56]
     mov     rcx, [rbp - 24]
     sub     rcx, [rbp - 8]
     jns     .no_borrow
-    dec     rax
+    dec     qword ptr [rbp - 48]
     add     rcx, 1000000000
 .no_borrow:
-    mov     [rbp - 48], rax
     mov     [rbp - 56], rcx
 
+    # printf(msg_time, 1000, A_rows, A_cols, B_rows, B_cols, sec, nsec)
+    # x86-64 varargs: stack args read low-to-high. Push nsec FIRST, then sec.
+    # So [rsp]=sec, [rsp+8]=nsec. printf sees 7th=sec, 8th=nsec.
     lea     rdi, msg_time[rip]
     mov     esi, 1000
     mov     edx, [r13]
     mov     ecx, [r13 + 4]
     mov     r8d, [r14]
     mov     r9d, [r14 + 4]
-    mov     rax, [rbp - 48]
+    mov     rax, [rbp - 56]     # nsec
     push    rax
-    mov     rax, [rbp - 56]
+    mov     rax, [rbp - 48]     # sec
     push    rax
+    xor     eax, eax
     call    printf
     add     rsp, 16
 
