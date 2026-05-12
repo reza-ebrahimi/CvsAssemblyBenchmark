@@ -103,11 +103,11 @@ benchmark: build gen
 	@echo "========================================"
 
 # ---------------------------------------------------------------------------
-# Verify correctness: compare outputs
+# Verify correctness: tolerance-based FP comparison
 # ---------------------------------------------------------------------------
 verify: $(OUT_C) $(OUT_ASM)
 	@echo "[VERIFY] Comparing $(OUT_C) and $(OUT_ASM)..."
-	@if cmp -s $(OUT_C) $(OUT_ASM); then 		echo "[PASS]   Outputs are IDENTICAL (bit-exact)"; 	else 		echo "[INFO]   Outputs differ slightly (expected: FMA vs non-FMA rounding)"; 		echo "[INFO]   Both results are mathematically correct within FP tolerance"; 	fi
+	@python3 verify.py $(OUT_C) $(OUT_ASM)
 
 # ---------------------------------------------------------------------------
 # Clean build artifacts
@@ -116,14 +116,14 @@ clean:
 	rm -f $(C_GEN) $(C_BENCH) $(ASM_BENCH) $(ASM_OBJ)
 	rm -f $(MATRIX_A) $(MATRIX_B) $(OUT_C) $(OUT_ASM)
 	rm -f out_*.bin test_*.bin dbg_*.bin
-	rm -f $(ZIP_NAME) test_clock* test_stack*
+	rm -f $(ZIP_NAME) test_clock* test_stack* verify.pyc
 	@echo "[CLEAN]  All artifacts removed"
 
 # ---------------------------------------------------------------------------
 # Create distribution zip
 # ---------------------------------------------------------------------------
 zip: build gen benchmark verify
-	zip $(ZIP_NAME) 		gen_matrix.c 		matrix_benchmark.c 		matrix_benchmark_gas.s 		README.md 		Makefile 		$(MATRIX_A) 		$(MATRIX_B) 		$(OUT_C) 		$(OUT_ASM)
+	zip $(ZIP_NAME) 		gen_matrix.c 		matrix_benchmark.c 		matrix_benchmark_gas.s 		verify.py 		README.md 		Makefile 		$(MATRIX_A) 		$(MATRIX_B) 		$(OUT_C) 		$(OUT_ASM)
 	@echo "[ZIP]    Created $(ZIP_NAME)"
 
 # ---------------------------------------------------------------------------
@@ -141,7 +141,7 @@ help:
 	@echo "  run-c      — Run C benchmark only"
 	@echo "  run-asm    — Run Assembly benchmark only"
 	@echo "  benchmark  — Full pipeline: build + gen + run both benchmarks"
-	@echo "  verify     — Compare C and Assembly output files for correctness"
+	@echo "  verify     — Compare C and Assembly outputs (tolerance-based FP check)"
 	@echo "  zip        — Create distribution archive with all files"
 	@echo "  clean      — Remove all generated binaries and outputs"
 	@echo "  help       — Show this help message"
