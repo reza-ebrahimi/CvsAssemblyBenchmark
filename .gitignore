@@ -1,0 +1,15 @@
+# Build artifacts
+gen_matrix
+matrix_benchmark_c
+matrix_benchmark_asm
+matrix_benchmark_gas.o
+*.o
+
+# Temporary outputs
+out_*.bin
+output_asm2.bin
+output_c_*.bin
+output_asm_*.bin
+
+# Archives
+*.zip
